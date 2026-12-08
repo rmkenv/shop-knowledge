@@ -3,3 +3,10 @@ create table sessions (id uuid primary key default gen_random_uuid(), employee_i
 create table turns (id bigserial primary key, session_id uuid references sessions on delete cascade, speaker text check (speaker in ('interviewer','employee')), text text not null, edited boolean default false, created_at timestamptz default now());
 create table facts (id bigserial primary key, session_id uuid references sessions on delete cascade, turn_id bigint references turns, type text, task text, asset_tag text, content text, confidence real, review_status text default 'pending');
 create table sops (id bigserial primary key, session_id uuid references sessions on delete cascade, task text, markdown text, source_fact_ids bigint[], version int default 1, approver text, status text default 'draft', unique (session_id, task));
+create table users (id bigserial primary key, name text not null, role text not null check (role in ('interviewer','supervisor','crew')), password_hash text not null, created_at timestamptz default now());
+create unique index users_name_lower on users (lower(name));
+alter table sessions add column created_by bigint references users on delete set null;
+alter table sessions add column carry_over text;
+alter table turns add column audio_path text;
+alter table sops add column approved_at timestamptz;
+alter table sops add column edited_by text;

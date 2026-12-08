@@ -2,10 +2,12 @@ import { sql } from "@/lib/db";
 import { claude, MODELS, textOf } from "@/lib/claude";
 import { INTERVIEWER, EXTRACTOR, FACT_TOOL } from "@/lib/prompts";
 import { handle, isUuid } from "@/lib/api";
+import { requireUser, STAFF } from "@/lib/auth";
 export const maxDuration = 60;
 const TYPES = new Set(["step", "warning", "tool", "frequency", "location", "contact", "failure_sign"]);
 
 export const GET = handle(async (req) => {
+  await requireUser(STAFF);
   const id = new URL(req.url).searchParams.get("sessionId");
   if (!isUuid(id)) return Response.json({ error: "Unknown session." }, { status: 404 });
   const [s] = await sql`select e.name, e.role, s.topic, s.status from sessions s join employees e on e.id = s.employee_id where s.id = ${id}`;
@@ -15,9 +17,10 @@ export const GET = handle(async (req) => {
 });
 
 export const POST = handle(async (req) => {
+  await requireUser(STAFF);
   const { sessionId, answer, edited } = await req.json();
   if (!isUuid(sessionId) || !answer?.trim()) return Response.json({ error: "Missing session or answer." }, { status: 400 });
-  const [s] = await sql`select e.name, e.role, s.topic from sessions s join employees e on e.id = s.employee_id where s.id = ${sessionId}`;
+  const [s] = await sql`select e.name, e.role, s.topic, s.carry_over from sessions s join employees e on e.id = s.employee_id where s.id = ${sessionId}`;
   if (!s) return Response.json({ error: "Unknown session." }, { status: 404 });
   const [lastQ] = await sql`select text from turns where session_id = ${sessionId} and speaker = 'interviewer' order by id desc limit 1`;
   const recent = (await sql`select speaker, text from turns where session_id = ${sessionId} order by id desc limit 11`).reverse();
@@ -35,7 +38,7 @@ export const POST = handle(async (req) => {
       system: [{ type: "text", text: INTERVIEWER, cache_control: { type: "ephemeral" } }],
       messages: [{ role: "user", content:
         `<employee>${s.name}, ${s.role ?? "role not given"}. Session focus: ${s.topic ?? "general"}</employee>\n` +
-        `<facts>\n${known.map((k) => `- [${k.type}] ${k.task}: ${k.content}`).join("\n")}\n</facts>\n` +
+        `${s.carry_over ? `<open_gaps>\n${s.carry_over}\n</open_gaps>\n` : ""}<facts>\n${known.map((k) => `- [${k.type}] ${k.task}: ${k.content}`).join("\n")}\n</facts>\n` +
         `<recent_turns>\n${[...recent, { speaker: "employee", text: answer }].map((t) => `${t.speaker}: ${t.text}`).join("\n")}\n</recent_turns>\nAsk the next question.` }],
     }),
   ]);
@@ -49,5 +52,5 @@ export const POST = handle(async (req) => {
     await sql`insert into facts (session_id, turn_id, type, task, asset_tag, content, confidence) values (${sessionId}, ${turn.id}, ${f.type}, ${f.task.trim()}, ${f.asset_tag?.trim() || null}, ${f.content}, ${conf})`;
   }
   await sql`insert into turns (session_id, speaker, text) values (${sessionId}, 'interviewer', ${question})`;
-  return Response.json({ question, factsAdded: facts.length });
+  return Response.json({ question, factsAdded: facts.length, turnId: Number(turn.id) });
 });

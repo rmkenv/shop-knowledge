@@ -2,19 +2,26 @@ import { sql } from "@/lib/db";
 import { claude, MODELS } from "@/lib/claude";
 import { CHAT } from "@/lib/prompts";
 import { handle, isUuid } from "@/lib/api";
+import { requireUser } from "@/lib/auth";
 export const maxDuration = 60;
 
 export const POST = handle(async (req) => {
+  const user = await requireUser();
+  const crew = user.role === "crew";
   const { sessionId, messages } = await req.json();
   if (!isUuid(sessionId) || !Array.isArray(messages) || !messages.length) return Response.json({ error: "Missing session or question." }, { status: 400 });
-  const sops = await sql`select task, markdown from sops where session_id = ${sessionId} order by task`;
-  const turns = await sql`select speaker, text from turns where session_id = ${sessionId} order by id`;
-  if (!turns.length) return Response.json({ error: "Unknown session." }, { status: 404 });
+  // Crew only ever see approved procedures, never the raw transcript or unreviewed drafts.
+  const sops = crew
+    ? await sql`select task, markdown from sops where session_id = ${sessionId} and status = 'approved' order by task`
+    : await sql`select task, markdown from sops where session_id = ${sessionId} and status <> 'rejected' order by task`;
+  const turns = crew ? [] : await sql`select speaker, text from turns where session_id = ${sessionId} order by id`;
+  if (!crew && !turns.length) return Response.json({ error: "Unknown session." }, { status: 404 });
+  if (crew && !sops.length) return Response.json({ error: "No approved procedures here yet." }, { status: 404 });
   const doc = (title: string, data: string) => ({ type: "document" as const, title, citations: { enabled: true },
     source: { type: "text" as const, media_type: "text/plain" as const, data } });
   const docs: any[] = [
-    doc("Interview transcript", turns.map((t) => `${t.speaker}: ${t.text}`).join("\n")),
-    ...sops.map((s) => doc(`SOP draft: ${s.task}`, s.markdown)),
+    ...(crew ? [] : [doc("Interview transcript", turns.map((t) => `${t.speaker}: ${t.text}`).join("\n"))]),
+    ...sops.map((s) => doc(`${crew ? "Approved procedure" : "SOP draft"}: ${s.task}`, s.markdown)),
   ];
   docs[docs.length - 1].cache_control = { type: "ephemeral" };
   // Only role + text content from the client; documents always ride on the first user message.

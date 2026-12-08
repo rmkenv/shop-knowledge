@@ -19,3 +19,13 @@ button:disabled { opacity:.5; cursor:wait; }
 .sop { background:var(--panel); border:1px solid var(--line); border-radius:6px; padding:4px 20px; margin:16px 0; }
 .src { font-size:15px; color:var(--muted); border-left:3px solid var(--line); padding-left:10px; margin:6px 0; }
 .err { color:#B3261E; font-weight:700; }
+.nav { display:flex; gap:20px; align-items:center; flex-wrap:wrap; max-width:760px; margin:0 auto; padding:14px 20px 0; font-size:17px; }
+.nav a { color:var(--steel); font-weight:700; text-decoration:none; } .nav a:hover { text-decoration:underline; }
+.nav .who { margin-left:auto; color:var(--muted); }
+.btn { display:inline-block; font-weight:700; padding:12px 20px; border-radius:6px; border:2px solid var(--steel); background:var(--steel); color:#fff; text-decoration:none; }
+.btn.ghost { background:transparent; color:var(--steel); }
+button.small { padding:4px 10px; font-size:15px; }
+.badge { display:inline-block; font-size:14px; font-weight:700; padding:2px 10px; border-radius:99px; border:2px solid var(--line); color:var(--muted); }
+.badge.approved { border-color:#2E7D32; color:#2E7D32; } .badge.rejected { border-color:#B3261E; color:#B3261E; } .badge.draft { border-color:var(--hivis); color:var(--ink); background:var(--hivis); }
+.evidence { margin:8px 0 16px; } .evidence summary { cursor:pointer; font-weight:700; }
+.evidence audio { display:block; width:100%; margin-top:6px; }
