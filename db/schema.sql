@@ -1,0 +1,5 @@
+create table employees (id uuid primary key default gen_random_uuid(), name text not null, role text, department text, years_of_service int, retirement_date date, consent_at timestamptz not null);
+create table sessions (id uuid primary key default gen_random_uuid(), employee_id uuid references employees, topic text, status text default 'active', started_at timestamptz default now(), ended_at timestamptz, audio_url text);
+create table turns (id bigserial primary key, session_id uuid references sessions on delete cascade, speaker text check (speaker in ('interviewer','employee')), text text not null, edited boolean default false, created_at timestamptz default now());
+create table facts (id bigserial primary key, session_id uuid references sessions on delete cascade, turn_id bigint references turns, type text, task text, asset_tag text, content text, confidence real, review_status text default 'pending');
+create table sops (id bigserial primary key, session_id uuid references sessions on delete cascade, task text, markdown text, source_fact_ids bigint[], version int default 1, approver text, status text default 'draft', unique (session_id, task));
