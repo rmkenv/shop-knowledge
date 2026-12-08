@@ -5,7 +5,7 @@ import { getOrg } from "./tenant";
 import { HttpError } from "./api";
 
 export type Role = "interviewer" | "supervisor" | "crew";
-export type User = { id: number; name: string; role: Role; orgId: string; mustChange: boolean };
+export type User = { id: number; name: string; role: Role; orgId: string; mustChange: boolean; mfa: boolean };
 export const COOKIE = "kc_session";
 const MAX_AGE = 60 * 60 * 12;
 
@@ -48,8 +48,8 @@ export async function currentUser(): Promise<User | null> {
   let p: { u: number; o: string; exp: number };
   try { p = JSON.parse(Buffer.from(body, "base64url").toString()); } catch { return null; }
   if (!p.exp || p.exp < Date.now() || p.o !== org.id) return null;
-  const [u] = await withOrg(org.id, (db) => db`select id, name, role, must_change_password from users where id = ${p.u}`);
-  return u ? { id: Number(u.id), name: u.name, role: u.role, orgId: org.id, mustChange: u.must_change_password } : null;
+  const [u] = await withOrg(org.id, (db) => db`select id, name, role, must_change_password, mfa_enabled from users where id = ${p.u}`);
+  return u ? { id: Number(u.id), name: u.name, role: u.role, orgId: org.id, mustChange: u.must_change_password, mfa: u.mfa_enabled } : null;
 }
 
 export async function requireUser(roles?: Role[]): Promise<User> {

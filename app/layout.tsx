@@ -17,8 +17,10 @@ export default async function RootLayout({ children }: { children: React.ReactNo
       {user.role !== "crew" && <Link href="/new">New interview</Link>}
       {user.role !== "crew" && <Link href="/assets">Assets</Link>}
       {user.role === "supervisor" && <Link href="/team">Team</Link>}
+      {user.role === "supervisor" && <Link href="/audit">Activity</Link>}
       <span className="who"><Link href="/account">{user.name}</Link> <SignOut /></span>
     </nav>}
+    {user?.role === "supervisor" && !user.mfa && !user.mustChange && <p className="notice">Supervisors approve procedures. <Link href="/account">Turn on two-step sign-in</Link> to protect that.</p>}
     {user?.mustChange && <p className="notice"><Link href="/account">Change your temporary password</Link> before you start.</p>}
     <main>{children}</main></body></html>);
 }

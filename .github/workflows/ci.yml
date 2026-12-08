@@ -1,0 +1,48 @@
+name: CI
+on:
+  push: { branches: [main] }
+  pull_request:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env: { POSTGRES_USER: kc, POSTGRES_PASSWORD: kc, POSTGRES_DB: kc }
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U kc" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      PGPASSWORD: kc
+      DATABASE_URL: postgresql://kc:kc@localhost:5432/kc
+      TEST_DATABASE_URL: postgresql://kc:kc@localhost:5432/kc
+      AUTH_SECRET: 0123456789abcdef0123
+      ROOT_DOMAIN: example.com
+      ANTHROPIC_API_KEY: test
+      ANTHROPIC_BASE_URL: http://localhost:4010
+      TRANSCRIBE_API_KEY: test-key
+      TRANSCRIBE_BASE_URL: http://localhost:4010
+      MOCKLOG: /tmp/mock-log.json
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run check:tenancy
+      - run: npm run test:unit
+      - name: Load schema
+        run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q -f db/schema.sql
+      - run: npm run build
+      - name: Start mock Claude and the app
+        run: |
+          node tests/mock-claude.js &
+          npm start -- -p 3100 > /tmp/app.log 2>&1 &
+          for i in $(seq 1 30); do curl -s -o /dev/null -H 'Host: nope.example.com' localhost:3100/ && break; sleep 1; done
+      - name: Isolation suite
+        run: bash tests/isolation.sh
+      - name: Registry, history, transcription and two-step suite
+        run: bash tests/v2.sh
+      - if: failure()
+        run: tail -50 /tmp/app.log

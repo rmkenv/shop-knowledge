@@ -7,13 +7,17 @@
     "start": "next start",
     "create-org": "node scripts/create-org.mjs",
     "check:tenancy": "node scripts/check-tenancy.mjs",
-    "usage": "node scripts/usage.mjs"
+    "usage": "node scripts/usage.mjs",
+    "typecheck": "tsc --noEmit",
+    "test:unit": "node --no-warnings --experimental-strip-types tests/totp.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.52.0",
+    "@types/qrcode": "^1.5.6",
     "@vercel/blob": "^2.9.0",
     "next": "^15.5.29",
     "pg": "^8.23.1",
+    "qrcode": "^1.5.4",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-markdown": "^10.1.0"

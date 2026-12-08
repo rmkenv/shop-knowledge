@@ -1,4 +1,5 @@
 import { notFound, redirect } from "next/navigation";
+import Link from "next/link";
 import ReactMarkdown from "react-markdown";
 import { withOrg } from "@/lib/db";
 import { currentUser } from "@/lib/auth";
@@ -27,6 +28,6 @@ export default async function Procedure({ params }: { params: Promise<{ id: stri
       Source: interview with {p.employee}{p.role ? `, ${p.role}` : ""}.{" "}
       {approved ? `Approved by ${p.approver} on ${new Date(p.approved_at).toLocaleDateString("en-US")}.` : "Awaiting supervisor approval."} Version {p.version}.
     </p>
-    <div className="row noprint"><PrintButton /></div>
+    <div className="row noprint"><PrintButton />{user.role !== "crew" && <Link className="btn" href={`/history/${sopId}`}>History</Link>}</div>
   </article>);
 }

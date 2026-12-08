@@ -5,6 +5,7 @@ import { handle, HttpError, isUuid } from "@/lib/api";
 import { requireUser, STAFF } from "@/lib/auth";
 import { gapsFrom } from "@/lib/gaps";
 import { assertUnderCap, logUsage } from "@/lib/usage";
+import { audit } from "@/lib/audit";
 
 export const POST = handle(async (req) => {
   const user = await requireUser(STAFF);
@@ -42,6 +43,7 @@ export const POST = handle(async (req) => {
     const [s] = await db`insert into sessions (employee_id, topic, created_by, carry_over) values (${empId}, ${b.topic || null}, ${user.id}, ${carry || null}) returning id`;
     await db`insert into turns (session_id, speaker, text) values (${s.id}, 'interviewer', ${textOf(r)})`;
     await logUsage(db, "interview", MODELS.interview, r);
+    await audit(db, user, "session.start", s.id, { employee: name });
     return s.id;
   });
   return Response.json({ id });

@@ -4,6 +4,7 @@ import { SOP_WRITER } from "@/lib/prompts";
 import { handle, isUuid } from "@/lib/api";
 import { requireUser, STAFF } from "@/lib/auth";
 import { assertUnderCap, logUsage } from "@/lib/usage";
+import { recordVersion } from "@/lib/audit";
 export const maxDuration = 300;
 
 export const POST = handle(async (req) => {
@@ -40,6 +41,7 @@ export const POST = handle(async (req) => {
         on conflict (session_id, task) do update set markdown = excluded.markdown, source_fact_ids = excluded.source_fact_ids, version = sops.version + 1, status = 'draft'
         where sops.status <> 'approved' and sops.edited_by is null returning id`;
       w += out.length;
+      if (out.length) await recordVersion(db, Number(out[0].id), "generated", user.name);
       await logUsage(db, "sop", MODELS.interview, d.r);
     }
     await db`update sessions set status = 'complete', ended_at = now() where id = ${sessionId}`;

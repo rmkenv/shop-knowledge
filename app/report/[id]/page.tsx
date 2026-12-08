@@ -19,7 +19,7 @@ export default async function Report({ params }: { params: Promise<{ id: string 
       ? await db`select id, task, markdown, status, version, approver, edited_by, source_fact_ids from sops where session_id = ${id} and status = 'approved' order by task`
       : await db`select id, task, markdown, status, version, approver, edited_by, source_fact_ids from sops where session_id = ${id} order by task`;
     // Employee quotes behind each procedure, with whether audio exists, for the supervisor to verify against.
-    const quotes = crew ? [] : await db`select f.id fact_id, t.id turn_id, t.text, (t.audio_path is not null) audio from facts f join turns t on t.id = f.turn_id where f.session_id = ${id}`;
+    const quotes = crew ? [] : await db`select f.id fact_id, t.id turn_id, t.text, (select count(*) from turn_audio a where a.turn_id = t.id)::int clips from facts f join turns t on t.id = f.turn_id where f.session_id = ${id}`;
     const assets = crew ? [] : await db`select asset_tag, count(*)::int n from facts where session_id = ${id} and asset_tag is not null group by asset_tag order by n desc`;
     return { s, sops, quotes, assets };
   });
@@ -40,7 +40,7 @@ export default async function Report({ params }: { params: Promise<{ id: string 
       const ids = new Set((p.source_fact_ids ?? []).map(Number));
       const seen = new Set<number>();
       const qs = quotes.filter((q) => ids.has(Number(q.fact_id)) && !seen.has(Number(q.turn_id)) && seen.add(Number(q.turn_id)))
-        .map((q) => ({ turnId: Number(q.turn_id), text: q.text as string, audio: !!q.audio }));
+        .map((q) => ({ turnId: Number(q.turn_id), text: q.text as string, clips: Number(q.clips) }));
       return <SopReview key={p.id} sopId={Number(p.id)} task={p.task} markdown={p.markdown} status={p.status} approver={p.approver} editedBy={p.edited_by} version={p.version} quotes={qs} canReview={canReview} />;
     })}
     {assets.length > 0 && <><h2>Assets mentioned</h2><ul>{assets.map((f) => <li key={f.asset_tag}>{f.asset_tag} ({f.n} notes)</li>)}</ul></>}

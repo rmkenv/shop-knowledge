@@ -3,7 +3,7 @@ import { useState } from "react";
 import ReactMarkdown from "react-markdown";
 import { post } from "@/lib/fetch";
 
-type Quote = { turnId: number; text: string; audio: boolean };
+type Quote = { turnId: number; text: string; clips: number };
 type Props = { sopId: number; task: string; markdown: string; status: string; approver: string | null; editedBy: string | null; version: number; quotes: Quote[]; canReview: boolean };
 
 export default function SopReview(p: Props) {
@@ -39,7 +39,7 @@ export default function SopReview(p: Props) {
       </div>)}
       {p.canReview && p.quotes.length > 0 && (
         <details className="evidence"><summary>What the employee said ({p.quotes.length})</summary>
-          {p.quotes.map((q) => (<div key={q.turnId} className="src">“{q.text}”{q.audio && <audio controls preload="none" src={`/api/audio?turnId=${q.turnId}`} />}</div>))}
+          {p.quotes.map((q) => (<div key={q.turnId} className="src">“{q.text}”{Array.from({ length: q.clips }, (_, i) => <audio key={i} controls preload="none" src={`/api/audio?turnId=${q.turnId}&seq=${i}`} />)}</div>))}
         </details>)}
     </article>);
 }

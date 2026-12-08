@@ -9,6 +9,7 @@ Proves one organization can't read or change another's data. Run it after changi
    DATABASE_URL=<throwaway url> AUTH_SECRET=0123456789abcdef0123 ROOT_DOMAIN=example.com \
    ANTHROPIC_API_KEY=test ANTHROPIC_BASE_URL=http://localhost:4010 npm run build && npm start -- -p 3100
    ```
-3. Run `TEST_DATABASE_URL=<throwaway url> tests/isolation.sh`
+3. Start the app with `TRANSCRIBE_API_KEY=test-key TRANSCRIBE_BASE_URL=http://localhost:4010` as well (the mock also answers transcription), and `export MOCKLOG=/tmp/mock-log.json` for both processes.
+4. Run `TEST_DATABASE_URL=<throwaway url> tests/isolation.sh` and then `tests/v2.sh` (registry, history, audit log, transcription, two-step sign-in). `npm run test:unit` checks the code generator, encryption, CSV parsing and asset matching without a database.
 
 `npm run check:tenancy` is a quick static check that nothing bypasses `withOrg`.

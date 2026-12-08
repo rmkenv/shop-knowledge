@@ -1,5 +1,11 @@
 const http = require("http"); const log = [];
 http.createServer((req, res) => { let b = ""; req.on("data", c => b += c); req.on("end", () => {
+  if (req.url.endsWith("/audio/transcriptions")) {
+    const ok = req.headers.authorization === "Bearer test-key" && /name="model"/.test(b) && /name="file"/.test(b);
+    require("fs").writeFileSync(process.env.MOCKLOG + ".tr", b);
+    res.statusCode = ok ? 200 : 401; res.setHeader("content-type", "application/json");
+    return res.end(JSON.stringify({ text: ok ? "mock transcript of the pump reset" : "", prompt: (b.match(/name="prompt"\r\n\r\n([^\r]*)/) || [])[1] }));
+  }
   const j = JSON.parse(b || "{}"); log.push(j); require("fs").writeFileSync(process.env.MOCKLOG, JSON.stringify(log));
   const base = { id: "msg_1", type: "message", role: "assistant", model: j.model, stop_reason: "end_turn", usage: { input_tokens: 10, output_tokens: 10 } };
   let content;
