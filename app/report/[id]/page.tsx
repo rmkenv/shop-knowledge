@@ -1,5 +1,5 @@
 import { redirect, notFound } from "next/navigation";
-import { sql } from "@/lib/db";
+import { withOrg } from "@/lib/db";
 import { currentUser } from "@/lib/auth";
 import { isUuid } from "@/lib/api";
 import Chat from "@/components/Chat";
@@ -11,16 +11,21 @@ export default async function Report({ params }: { params: Promise<{ id: string 
   if (!user) redirect("/login");
   const { id } = await params;
   if (!isUuid(id)) notFound();
-  const [s] = await sql`select e.name, e.role, s.topic from sessions s join employees e on e.id = s.employee_id where s.id = ${id}`;
-  if (!s) notFound();
   const crew = user.role === "crew";
-  const sops = crew
-    ? await sql`select id, task, markdown, status, version, approver, edited_by, source_fact_ids from sops where session_id = ${id} and status = 'approved' order by task`
-    : await sql`select id, task, markdown, status, version, approver, edited_by, source_fact_ids from sops where session_id = ${id} order by task`;
+  const data = await withOrg(user.orgId, async (db) => {
+    const [s] = await db`select e.name, e.role, s.topic from sessions s join employees e on e.id = s.employee_id where s.id = ${id}`;
+    if (!s) return null;
+    const sops = crew
+      ? await db`select id, task, markdown, status, version, approver, edited_by, source_fact_ids from sops where session_id = ${id} and status = 'approved' order by task`
+      : await db`select id, task, markdown, status, version, approver, edited_by, source_fact_ids from sops where session_id = ${id} order by task`;
+    // Employee quotes behind each procedure, with whether audio exists, for the supervisor to verify against.
+    const quotes = crew ? [] : await db`select f.id fact_id, t.id turn_id, t.text, (t.audio_path is not null) audio from facts f join turns t on t.id = f.turn_id where f.session_id = ${id}`;
+    const assets = crew ? [] : await db`select asset_tag, count(*)::int n from facts where session_id = ${id} and asset_tag is not null group by asset_tag order by n desc`;
+    return { s, sops, quotes, assets };
+  });
+  if (!data) notFound();
+  const { s, sops, quotes, assets } = data;
   if (crew && sops.length === 0) notFound();
-  // Employee quotes behind each procedure, with whether audio exists, for the supervisor to verify against.
-  const quotes = crew ? [] : await sql`select f.id fact_id, t.id turn_id, t.text, (t.audio_path is not null) audio from facts f join turns t on t.id = f.turn_id where f.session_id = ${id}`;
-  const assets = crew ? [] : await sql`select asset_tag, count(*)::int n from facts where session_id = ${id} and asset_tag is not null group by asset_tag order by n desc`;
   const approved = sops.filter((p) => p.status === "approved").length;
   const canReview = user.role === "supervisor";
 

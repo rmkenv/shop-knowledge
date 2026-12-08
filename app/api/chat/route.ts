@@ -1,4 +1,4 @@
-import { sql } from "@/lib/db";
+import { withOrg } from "@/lib/db";
 import { claude, MODELS } from "@/lib/claude";
 import { CHAT } from "@/lib/prompts";
 import { handle, isUuid } from "@/lib/api";
@@ -11,10 +11,12 @@ export const POST = handle(async (req) => {
   const { sessionId, messages } = await req.json();
   if (!isUuid(sessionId) || !Array.isArray(messages) || !messages.length) return Response.json({ error: "Missing session or question." }, { status: 400 });
   // Crew only ever see approved procedures, never the raw transcript or unreviewed drafts.
-  const sops = crew
-    ? await sql`select task, markdown from sops where session_id = ${sessionId} and status = 'approved' order by task`
-    : await sql`select task, markdown from sops where session_id = ${sessionId} and status <> 'rejected' order by task`;
-  const turns = crew ? [] : await sql`select speaker, text from turns where session_id = ${sessionId} order by id`;
+  const { sops, turns } = await withOrg(user.orgId, async (db) => ({
+    sops: crew
+      ? await db`select task, markdown from sops where session_id = ${sessionId} and status = 'approved' order by task`
+      : await db`select task, markdown from sops where session_id = ${sessionId} and status <> 'rejected' order by task`,
+    turns: crew ? [] : await db`select speaker, text from turns where session_id = ${sessionId} order by id`,
+  }));
   if (!crew && !turns.length) return Response.json({ error: "Unknown session." }, { status: 404 });
   if (crew && !sops.length) return Response.json({ error: "No approved procedures here yet." }, { status: 404 });
   const doc = (title: string, data: string) => ({ type: "document" as const, title, citations: { enabled: true },

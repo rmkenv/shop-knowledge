@@ -29,3 +29,5 @@ button.small { padding:4px 10px; font-size:15px; }
 .badge.approved { border-color:#2E7D32; color:#2E7D32; } .badge.rejected { border-color:#B3261E; color:#B3261E; } .badge.draft { border-color:var(--hivis); color:var(--ink); background:var(--hivis); }
 .evidence { margin:8px 0 16px; } .evidence summary { cursor:pointer; font-weight:700; }
 .evidence audio { display:block; width:100%; margin-top:6px; }
+.notice { max-width:760px; margin:12px auto 0; padding:10px 20px; background:var(--hivis); color:#16212B; font-weight:700; border-radius:6px; }
+.notice a { color:#16212B; }

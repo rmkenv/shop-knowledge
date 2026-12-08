@@ -1,10 +1,14 @@
 import { redirect } from "next/navigation";
-import { sql } from "@/lib/db";
+import { withOrg } from "@/lib/db";
+import { getOrg } from "@/lib/tenant";
+import { notFound } from "next/navigation";
 import SetupForm from "./SetupForm";
 export const dynamic = "force-dynamic";
 
 export default async function Setup() {
-  const [{ n }] = await sql`select count(*)::int n from users`;
+  const org = await getOrg();
+  if (!org || org.status !== "active") notFound();
+  const [{ n }] = await withOrg(org.id, (db) => db`select count(*)::int n from users`);
   if (n > 0) redirect("/login");
   return (<>
     <h1>Create the first supervisor</h1>

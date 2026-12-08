@@ -1,10 +1,11 @@
 import { cookies } from "next/headers";
 import { createHmac, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
-import { sql } from "./db";
+import { withOrg } from "./db";
+import { getOrg } from "./tenant";
 import { HttpError } from "./api";
 
 export type Role = "interviewer" | "supervisor" | "crew";
-export type User = { id: number; name: string; role: Role };
+export type User = { id: number; name: string; role: Role; orgId: string; mustChange: boolean };
 export const COOKIE = "kc_session";
 const MAX_AGE = 60 * 60 * 12;
 
@@ -27,25 +28,28 @@ export function verifyPassword(pw: string, stored: string) {
 }
 export const DUMMY_HASH = hashPassword("not-a-real-password");
 
-export async function startSession(userId: number) {
-  const body = b64(JSON.stringify({ u: userId, exp: Date.now() + MAX_AGE * 1000 }));
+// The cookie names the org as well as the user, and is only honored on that org's host.
+export async function startSession(userId: number, orgId: string) {
+  const body = b64(JSON.stringify({ u: userId, o: orgId, exp: Date.now() + MAX_AGE * 1000 }));
   (await cookies()).set(COOKIE, `${body}.${mac(body)}`, { httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "lax", path: "/", maxAge: MAX_AGE });
 }
 export async function endSession() { (await cookies()).delete(COOKIE); }
 
 // Looks the user up on every request so a removed user or changed role takes effect immediately.
 export async function currentUser(): Promise<User | null> {
+  const org = await getOrg();
+  if (!org || org.status !== "active") return null;
   const raw = (await cookies()).get(COOKIE)?.value;
   if (!raw) return null;
   const [body, sig] = raw.split(".");
   if (!body || !sig) return null;
   const want = mac(body);
   if (sig.length !== want.length || !timingSafeEqual(Buffer.from(sig), Buffer.from(want))) return null;
-  let p: { u: number; exp: number };
+  let p: { u: number; o: string; exp: number };
   try { p = JSON.parse(Buffer.from(body, "base64url").toString()); } catch { return null; }
-  if (!p.exp || p.exp < Date.now()) return null;
-  const [u] = await sql`select id, name, role from users where id = ${p.u}`;
-  return u ? { id: Number(u.id), name: u.name, role: u.role } : null;
+  if (!p.exp || p.exp < Date.now() || p.o !== org.id) return null;
+  const [u] = await withOrg(org.id, (db) => db`select id, name, role, must_change_password from users where id = ${p.u}`);
+  return u ? { id: Number(u.id), name: u.name, role: u.role, orgId: org.id, mustChange: u.must_change_password } : null;
 }
 
 export async function requireUser(roles?: Role[]): Promise<User> {

@@ -1,4 +1,4 @@
-import { sql } from "@/lib/db";
+import { withOrg } from "@/lib/db";
 import { claude, MODELS, textOf } from "@/lib/claude";
 import { INTERVIEWER, EXTRACTOR, FACT_TOOL } from "@/lib/prompts";
 import { handle, isUuid } from "@/lib/api";
@@ -7,26 +7,35 @@ export const maxDuration = 60;
 const TYPES = new Set(["step", "warning", "tool", "frequency", "location", "contact", "failure_sign"]);
 
 export const GET = handle(async (req) => {
-  await requireUser(STAFF);
+  const user = await requireUser(STAFF);
   const id = new URL(req.url).searchParams.get("sessionId");
   if (!isUuid(id)) return Response.json({ error: "Unknown session." }, { status: 404 });
-  const [s] = await sql`select e.name, e.role, s.topic, s.status from sessions s join employees e on e.id = s.employee_id where s.id = ${id}`;
-  if (!s) return Response.json({ error: "Unknown session." }, { status: 404 });
-  const turns = await sql`select speaker, text from turns where session_id = ${id} order by id`;
-  return Response.json({ session: s, turns });
+  const out = await withOrg(user.orgId, async (db) => {
+    const [s] = await db`select e.name, e.role, s.topic, s.status from sessions s join employees e on e.id = s.employee_id where s.id = ${id}`;
+    if (!s) return null;
+    return { session: s, turns: await db`select speaker, text from turns where session_id = ${id} order by id` };
+  });
+  if (!out) return Response.json({ error: "Unknown session." }, { status: 404 });
+  return Response.json(out);
 });
 
 export const POST = handle(async (req) => {
-  await requireUser(STAFF);
+  const user = await requireUser(STAFF);
   const { sessionId, answer, edited } = await req.json();
   if (!isUuid(sessionId) || !answer?.trim()) return Response.json({ error: "Missing session or answer." }, { status: 400 });
-  const [s] = await sql`select e.name, e.role, s.topic, s.carry_over from sessions s join employees e on e.id = s.employee_id where s.id = ${sessionId}`;
-  if (!s) return Response.json({ error: "Unknown session." }, { status: 404 });
-  const [lastQ] = await sql`select text from turns where session_id = ${sessionId} and speaker = 'interviewer' order by id desc limit 1`;
-  const recent = (await sql`select speaker, text from turns where session_id = ${sessionId} order by id desc limit 11`).reverse();
-  const known = await sql`select type, task, content from facts where session_id = ${sessionId} order by id`;
 
-  // Run both model calls before writing anything, so a failure never leaves a half-saved turn.
+  const ctx = await withOrg(user.orgId, async (db) => {
+    const [s] = await db`select e.name, e.role, s.topic, s.carry_over from sessions s join employees e on e.id = s.employee_id where s.id = ${sessionId}`;
+    if (!s) return null;
+    const [lastQ] = await db`select text from turns where session_id = ${sessionId} and speaker = 'interviewer' order by id desc limit 1`;
+    const recent = (await db`select speaker, text from turns where session_id = ${sessionId} order by id desc limit 11`).reverse();
+    const known = await db`select type, task, content from facts where session_id = ${sessionId} order by id`;
+    return { s, lastQ, recent, known };
+  });
+  if (!ctx) return Response.json({ error: "Unknown session." }, { status: 404 });
+  const { s, lastQ, recent, known } = ctx;
+
+  // Both model calls finish before anything is written, so a failure never leaves a half-saved turn.
   const [ex, next] = await Promise.all([
     claude.messages.create({
       model: MODELS.extract, max_tokens: 1500, system: EXTRACTOR,
@@ -46,11 +55,14 @@ export const POST = handle(async (req) => {
   const facts = (((call?.input as any)?.facts ?? []) as any[]).filter((f) => f?.content && f?.task && TYPES.has(f.type));
   const question = textOf(next) || "Is there anything else about that you'd want the next person to know?";
 
-  const [turn] = await sql`insert into turns (session_id, speaker, text, edited) values (${sessionId}, 'employee', ${answer}, ${!!edited}) returning id`;
-  for (const f of facts) {
-    const conf = Math.min(1, Math.max(0, Number(f.confidence) || 0));
-    await sql`insert into facts (session_id, turn_id, type, task, asset_tag, content, confidence) values (${sessionId}, ${turn.id}, ${f.type}, ${f.task.trim()}, ${f.asset_tag?.trim() || null}, ${f.content}, ${conf})`;
-  }
-  await sql`insert into turns (session_id, speaker, text) values (${sessionId}, 'interviewer', ${question})`;
-  return Response.json({ question, factsAdded: facts.length, turnId: Number(turn.id) });
+  const turnId = await withOrg(user.orgId, async (db) => {
+    const [turn] = await db`insert into turns (session_id, speaker, text, edited) values (${sessionId}, 'employee', ${answer}, ${!!edited}) returning id`;
+    for (const f of facts) {
+      const conf = Math.min(1, Math.max(0, Number(f.confidence) || 0));
+      await db`insert into facts (session_id, turn_id, type, task, asset_tag, content, confidence) values (${sessionId}, ${turn.id}, ${f.type}, ${f.task.trim()}, ${f.asset_tag?.trim() || null}, ${f.content}, ${conf})`;
+    }
+    await db`insert into turns (session_id, speaker, text) values (${sessionId}, 'interviewer', ${question})`;
+    return Number(turn.id);
+  });
+  return Response.json({ question, factsAdded: facts.length, turnId });
 });
