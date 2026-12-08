@@ -6,7 +6,7 @@ Interviews retiring public works and trades staff, extracts structured facts, dr
 1. Push to GitHub, import the repo in Vercel.
 2. Add Neon Postgres from the Vercel Marketplace (sets `DATABASE_URL`).
    - New database: run `db/schema.sql` in the Neon SQL editor.
-   - Existing database: run the migrations you haven't yet, in order: `002_auth_review_audio.sql`, then `003_multi_tenant.sql`. Run them as the same database user the app connects with (the Neon SQL editor does). All existing data moves into an organization with the slug `default`, so nothing changes for current users.
+   - Existing database: run the migrations you haven't yet, in order: `002_auth_review_audio.sql`, `003_multi_tenant.sql`, then `004_usage_and_lockout.sql`. Run them as the same database user the app connects with (the Neon SQL editor does). All existing data moves into an organization with the slug `default`, so nothing changes for current users.
 3. Add environment variables in Vercel: `ANTHROPIC_API_KEY` and `AUTH_SECRET` (any random string of 16+ characters; keep it private).
 4. Optional, for saving interview audio: Storage tab, add Vercel Blob as a **private** store. It sets `BLOB_READ_WRITE_TOKEN`. Without it everything works except audio.
 5. Redeploy, open the site, and you'll land on `/setup`. Create the first supervisor with the `AUTH_SECRET` value as the setup code. Add everyone else from the Team page.
@@ -28,6 +28,17 @@ One deployment serves many customers. Each organization's people, interviews, pr
 - **How isolation works.** Every tenant table has an `org_id`. Each request runs in one transaction as a restricted database role (`kc_app`) with the org set, and row-level security hides and refuses every other org's rows, whatever the query says. The same name can exist in two orgs as two different people. A sign-in cookie only works on its own org's address.
 - **Guard rails.** `npm run check:tenancy` fails if any code reaches tenant data without going through `withOrg`. `tests/isolation.sh` attacks one org with another's IDs and cookies across every route; run it after changing any route (see `tests/README.md`).
 
+## Assets and printing
+- **Assets page** (interviewers and supervisors): everything employees said about specific equipment, grouped by asset name across all interviews, with who said it and whether it ended up in an approved procedure. Names that differ only by capitalization or spacing are grouped together; spelling variants are not merged yet.
+- **CSV export** on that page, for your maintenance system or a spreadsheet. It opens cleanly in Excel, and cells that start with `=`, `+`, `-` or `@` are neutralized so interview text can never run as a formula.
+- **Print version** of any procedure (link on each procedure): a clean one-page handout with the approver, date and version, which also works well on a phone. Unapproved drafts print with a "not approved for use" banner, and crew can only open approved ones.
+
+## Usage and limits
+- Every AI call is logged by organization. Each org has a monthly token limit (input plus output), default 3,000,000, set with `DEFAULT_MONTHLY_TOKEN_CAP`. At the limit, new interviews, answers, procedure drafts and chat questions stop with a plain message until the next month or until you raise it:
+  `update orgs set settings = settings || '{"monthly_token_cap": 10000000}' where slug = 'springfield';`
+- See where usage stands: `DATABASE_URL=... npm run usage`.
+- Sign-in locks for 15 minutes after 8 failed attempts on one name from one address, or 30 from one address overall.
+
 ## How review works
 - Drafts are never visible to crew until a supervisor approves them.
 - Editing sends a procedure back to draft. A procedure with `[ask employee: ...]` gaps can't be approved until they're resolved.
@@ -46,16 +57,15 @@ One deployment serves many customers. Each organization's people, interviews, pr
 
 - Sign-in, roles, review, audio and carry-over were tested end to end against Postgres 16 and a mock Claude API, including the migration path from the first version. Saving audio to a real Blob store was **not** tested, because it needs a live token. Check it once after setup.
 - Multi-tenancy was tested against Postgres 16 on both migration paths (existing data and fresh), directly in SQL (no org set shows nothing; cross-org updates touch nothing; writing another org's ID is refused) and over HTTP across two orgs that each have a "Pat". Neon's own role setup was not available to test, so confirm once after migrating that the Team page and an interview work.
-- Sign-in has no lockout or rate limiting yet. Use long passwords, and keep Vercel Deployment Protection on while piloting.
+- Sign-in lockout is per address, so it slows guessing but a determined attacker with many addresses is only slowed, not stopped. Use long passwords, and keep Vercel Deployment Protection on while piloting.
 - Audio clips over about 4 MB (roughly 2 to 3 minutes of speech) skip audio saving; the transcript is still saved.
 
 ## Not built yet
 - Platform admin console (orgs are created and suspended with the script and SQL above for now)
 - Per-organization prompts and settings (coverage areas, SOP template, terminology, retention)
-- Usage tracking and spending caps per organization
 - Automatic retention and an offboarding export
 - Per-fact review (approve or reject individual extracted facts)
-- CSV export of facts by asset tag for your CMMS
-- Printable one-page procedures with QR codes
+- QR codes on equipment that open a procedure
+- Merging asset names that are spelled differently, or matching them to your asset IDs
 - Uploading existing manuals or asset lists before an interview
 - Password reset (a supervisor can remove and re-add someone)

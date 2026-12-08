@@ -15,6 +15,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
       <b>{org?.name}</b>
       <Link href="/">Interviews</Link>
       {user.role !== "crew" && <Link href="/new">New interview</Link>}
+      {user.role !== "crew" && <Link href="/assets">Assets</Link>}
       {user.role === "supervisor" && <Link href="/team">Team</Link>}
       <span className="who"><Link href="/account">{user.name}</Link> <SignOut /></span>
     </nav>}

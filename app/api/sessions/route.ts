@@ -4,6 +4,7 @@ import { INTERVIEWER } from "@/lib/prompts";
 import { handle, HttpError, isUuid } from "@/lib/api";
 import { requireUser, STAFF } from "@/lib/auth";
 import { gapsFrom } from "@/lib/gaps";
+import { assertUnderCap, logUsage } from "@/lib/usage";
 
 export const POST = handle(async (req) => {
   const user = await requireUser(STAFF);
@@ -26,6 +27,7 @@ export const POST = handle(async (req) => {
   const role = emp ? emp.role : b.role;
   const carry = gaps.map((g) => `- ${g}`).join("\n");
 
+  await assertUnderCap(user.orgId);
   // Ask Claude first (outside any transaction) so a failed call doesn't leave an orphan session.
   const r = await claude.messages.create({
     model: MODELS.interview, max_tokens: 200,
@@ -39,6 +41,7 @@ export const POST = handle(async (req) => {
     if (!empId) [{ id: empId }] = await db`insert into employees (name, role, department, years_of_service, consent_at) values (${name}, ${b.role || null}, ${b.department || null}, ${Number.isFinite(years) ? years : null}, now()) returning id`;
     const [s] = await db`insert into sessions (employee_id, topic, created_by, carry_over) values (${empId}, ${b.topic || null}, ${user.id}, ${carry || null}) returning id`;
     await db`insert into turns (session_id, speaker, text) values (${s.id}, 'interviewer', ${textOf(r)})`;
+    await logUsage(db, "interview", MODELS.interview, r);
     return s.id;
   });
   return Response.json({ id });

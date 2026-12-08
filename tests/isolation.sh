@@ -7,7 +7,7 @@ J='-H content-type:application/json'
 c(){ curl -s -o /dev/null -w "%{http_code}" "$@"; }                    # status only
 sp(){ H=$1; shift; curl -s -H "Host: $H" "$@"; }                       # body, with host
 db(){ psql "$TEST_DATABASE_URL" -tAc "$1"; }
-lg(){ code=$(curl -s -D hdr.$$ -o /dev/null -w "%{http_code}" -H "Host: $1" $J -d "$3" $U/api/auth/login); v=$(grep -i '^set-cookie: kc_session=' hdr.$$ | sed -E 's/^[^=]*=([^;]*);.*/\1/'); [ -n "$v" ] && printf '%s' "$v" > $2; rm -f hdr.$$; echo $code; }
+lg(){ xf=(); [ -n "$XFF" ] && xf=(-H "X-Forwarded-For: $XFF"); code=$(curl -s -D hdr.$$ -o /dev/null -w "%{http_code}" -H "Host: $1" "${xf[@]}" $J -d "$3" $U/api/auth/login); v=$(grep -i '^set-cookie: kc_session=' hdr.$$ | sed -E 's/^[^=]*=([^;]*);.*/\1/'); [ -n "$v" ] && printf '%s' "$v" > $2; rm -f hdr.$$; echo $code; }
 pass=0; fail=0
 t(){ if [ "$2" = "$3" ]; then pass=$((pass+1)); echo "  ok   $1"; else fail=$((fail+1)); echo "  FAIL $1: got [$2] want [$3]"; fi; }
 
@@ -89,6 +89,51 @@ t "springfield unaffected" "$(c -H "Host: $S" -H "Cookie: kc_session=$(cat sp.ja
 db "update orgs set status='active' where slug='riverton'" >/dev/null
 t "reactivated, old cookie works again" "$(c -H "Host: $R" -H "Cookie: kc_session=$(cat rv.jar)" "$U/api/interview?sessionId=$RSID")" 200
 
+echo "== usage metering and monthly cap"
+t "usage recorded for springfield"       "$(db "select count(*)>0 from usage u join orgs o on o.id=u.org_id where o.slug='springfield'")" t
+t "riverton only used what it did (interview)" "$(db "select count(*) from usage u join orgs o on o.id=u.org_id where o.slug='riverton' and u.kind in ('sop','chat','extract')")" 0
+t "riverton context can't read springfield usage" "$(psql "$TEST_DATABASE_URL" -qtA <<SQL | grep -E '^[0-9]+$' | tail -1
+begin; set local role kc_app; select set_config('app.org_id', (select id from orgs where slug='riverton')::text, true);
+select count(*) from usage where kind in ('sop','chat','extract'); rollback;
+SQL
+)" 0
+db "update orgs set settings = jsonb_build_object('monthly_token_cap', 1) where slug='riverton'" >/dev/null
+t "capped org blocked"            "$(c -H "Host: $R" $J -H "Cookie: kc_session=$(cat rv.jar)" -d '{"name":"Capped Carl","consent":true}' $U/api/sessions)" 429
+t "cap message is plain"          "$(sp $R $J -H "Cookie: kc_session=$(cat rv.jar)" -d '{"name":"Capped Carl","consent":true}' $U/api/sessions | grep -c 'monthly AI limit')" 1
+t "another org unaffected by cap" "$(c -H "Host: $S" $J -H "Cookie: kc_session=$(cat sp_interviewer.jar)" -d '{"name":"Cap Test","consent":true}' $U/api/sessions)" 200
+db "update orgs set settings = '{}' where slug='riverton'" >/dev/null
+t "cap lifted, works again"       "$(c -H "Host: $R" $J -H "Cookie: kc_session=$(cat rv.jar)" -d '{"name":"Capped Carl","consent":true}' $U/api/sessions)" 200
+t "usage report script runs"      "$(DATABASE_URL="$TEST_DATABASE_URL" node "$OLDPWD/scripts/usage.mjs" | grep -c 'springfield')" 1
+
+echo "== printable procedures"
+t "crew opens approved procedure"   "$(c -H "Host: $S" -H "Cookie: kc_session=$(cat sp_crew.jar)" $U/procedure/$SOP)" 200
+t "shows approver and org"          "$(sp $S -H "Cookie: kc_session=$(cat sp_crew.jar)" $U/procedure/$SOP | grep -c 'Approved by')" 1
+t "other org can't open it"         "$(c -H "Host: $R" -H "Cookie: kc_session=$(cat rv.jar)" $U/procedure/$SOP)" 404
+t "logged out is sent to sign in"   "$(c -H "Host: $S" $U/procedure/$SOP)" 307
+t "garbage id"                      "$(c -H "Host: $S" -H "Cookie: kc_session=$(cat sp.jar)" $U/procedure/abc)" 404
+db "insert into sops (session_id, task, markdown, status, org_id) select id, 'Unreviewed task', 'Step one', 'draft', org_id from sessions where id='$SID'" >/dev/null
+DRAFT=$(db "select id from sops where task='Unreviewed task'")
+t "draft hidden from crew"          "$(c -H "Host: $S" -H "Cookie: kc_session=$(cat sp_crew.jar)" $U/procedure/$DRAFT)" 404
+t "draft preview for staff is marked" "$(sp $S -H "Cookie: kc_session=$(cat sp_interviewer.jar)" $U/procedure/$DRAFT | grep -c 'Not approved for use')" 1
+
+echo "== asset export"
+psql "$TEST_DATABASE_URL" -q <<SQL
+insert into facts (session_id, turn_id, type, task, asset_tag, content, org_id)
+select '$SID', $TURN, 'step', 'Injection test', '=HYPERLINK("http://evil.example","click")', '+cmd|calc', org_id from sessions where id='$SID';
+SQL
+CSV=$(sp $S -H "Cookie: kc_session=$(cat sp_interviewer.jar)" $U/api/export/assets)
+t "csv has header and the asset"    "$(echo "$CSV" | grep -c 'Elm St Lift Station')" 1
+t "csv header columns"              "$(echo "$CSV" | head -1 | tr -d '\357\273\277\r')" '"asset","task","type","note","employee","interviewed_on","confidence","procedure_status"'
+t "formula in a cell is neutralized" "$(echo "$CSV" | grep -c "\"'=HYPERLINK")" 1
+t "no cell starts with a bare ="     "$(echo "$CSV" | grep -c '^"=')" 0
+t "csv content type"                "$(curl -s -o /dev/null -w '%{content_type}' -H "Host: $S" -H "Cookie: kc_session=$(cat sp_interviewer.jar)" $U/api/export/assets)" "text/csv; charset=utf-8"
+t "other org's csv is header-only"  "$(sp $R -H "Cookie: kc_session=$(cat rv.jar)" $U/api/export/assets | grep -c .)" 1
+t "crew can't export"               "$(c -H "Host: $S" -H "Cookie: kc_session=$(cat sp_crew.jar)" $U/api/export/assets)" 403
+t "logged out can't export"         "$(c -H "Host: $S" $U/api/export/assets)" 401
+t "assets page lists it"            "$(sp $S -H "Cookie: kc_session=$(cat sp_interviewer.jar)" $U/assets | grep -c 'Elm St Lift Station')" 1
+t "other org's assets page is empty" "$(sp $R -H "Cookie: kc_session=$(cat rv.jar)" $U/assets | grep -c 'Elm St Lift Station')" 0
+t "crew can't open assets page"     "$(c -H "Host: $S" -H "Cookie: kc_session=$(cat sp_crew.jar)" $U/assets)" 307
+
 echo "== default host (existing single-org deployment)"
 db "insert into employees (name, consent_at, org_id) select 'Old Bob', now(), id from orgs where slug='default'" >/dev/null
 db "insert into sessions (employee_id, topic, org_id) select e.id, 'legacy', e.org_id from employees e where e.name='Old Bob'" >/dev/null
@@ -98,6 +143,21 @@ t "login on plain host"   "$(lg localhost:3100 df.jar '{"name":"Old Sup","passwo
 t "sees legacy session"   "$(curl -s -H 'Host: localhost:3100' -H "Cookie: kc_session=$(cat df.jar)" $U/ | grep -c 'Old Bob')" 1
 t "doesn't see springfield" "$(curl -s -H 'Host: localhost:3100' -H "Cookie: kc_session=$(cat df.jar)" $U/ | grep -c 'Bob Hale')" 0
 t "default cookie not valid on springfield" "$(c -H "Host: $S" -H "Cookie: kc_session=$(cat df.jar)" $U/api/users -X DELETE)" 401
+
+echo "== sign-in lockout"
+BAD='{"name":"Pat","password":"wrong-wrong-wrong"}'
+for i in 1 2 3 4 5 6 7 8; do XFF=10.0.0.9 lg $R x.tmp "$BAD" >/dev/null; done
+t "blocked after 8 failures, even with the right password" "$(XFF=10.0.0.9 lg $R x.tmp '{"name":"Pat","password":"temp-pass-river11"}')" 429
+t "same name in another org unaffected"    "$(XFF=10.0.0.9 lg $S x.tmp '{"name":"Pat","password":"brand-new-pass-1"}')" 200
+t "same person from another address is fine" "$(XFF=10.0.0.10 lg $R x.tmp '{"name":"Pat","password":"temp-pass-river11"}')" 200
+for i in $(seq 1 30); do XFF=10.0.0.11 lg $S x.tmp "{\"name\":\"guess$i\",\"password\":\"nope-nope-nope\"}" >/dev/null; done
+t "one address guessing many names is stopped" "$(XFF=10.0.0.11 lg $S x.tmp '{"name":"Pat","password":"brand-new-pass-1"}')" 429
+t "failures are stored per org"            "$(db "select count(distinct org_id) from login_failures")" 2
+db "delete from login_failures" >/dev/null
+t "lockout clears"                         "$(XFF=10.0.0.9 lg $R x.tmp '{"name":"Pat","password":"temp-pass-river11"}')" 200
+for i in 1 2 3; do XFF=10.0.0.12 lg $R x.tmp "$BAD" >/dev/null; done
+XFF=10.0.0.12 lg $R x.tmp '{"name":"Pat","password":"temp-pass-river11"}' >/dev/null
+t "a successful sign-in resets the count"  "$(db "select count(*) from login_failures where ip='10.0.0.12'")" 0
 
 echo "== concurrency / pool"
 seq 1 40 | xargs -P 20 -I{} curl -s -o /dev/null -w "%{http_code}\n" -H "Host: $S" -H "Cookie: kc_session=$(cat sp.jar)" $U/ | sort | uniq -c | tr '\n' ' '; echo

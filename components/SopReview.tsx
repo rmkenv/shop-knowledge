@@ -24,7 +24,7 @@ export default function SopReview(p: Props) {
   const gaps = /\[ask employee/i.test(md);
   return (
     <article className="sop">
-      <p><span className={`badge ${status}`}>{status}</span>{approver && <span className="src"> approved by {approver}</span>}{editedBy && status !== "approved" && <span className="src"> edited by {editedBy}</span>}</p>
+      <p><span className={`badge ${status}`}>{status}</span>{" "}<a href={`/procedure/${p.sopId}`}>{status === "approved" ? "Print version" : "Preview"}</a>{approver && <span className="src"> approved by {approver}</span>}{editedBy && status !== "approved" && <span className="src"> edited by {editedBy}</span>}</p>
       {editing ? <textarea aria-label={`Edit ${p.task}`} rows={18} value={draft} onChange={(e) => setDraft(e.target.value)} /> : <ReactMarkdown>{md}</ReactMarkdown>}
       {err && <p className="err">{err}</p>}
       {p.canReview && (<div className="row">

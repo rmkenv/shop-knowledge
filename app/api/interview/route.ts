@@ -3,6 +3,7 @@ import { claude, MODELS, textOf } from "@/lib/claude";
 import { INTERVIEWER, EXTRACTOR, FACT_TOOL } from "@/lib/prompts";
 import { handle, isUuid } from "@/lib/api";
 import { requireUser, STAFF } from "@/lib/auth";
+import { assertUnderCap, logUsage } from "@/lib/usage";
 export const maxDuration = 60;
 const TYPES = new Set(["step", "warning", "tool", "frequency", "location", "contact", "failure_sign"]);
 
@@ -35,6 +36,7 @@ export const POST = handle(async (req) => {
   if (!ctx) return Response.json({ error: "Unknown session." }, { status: 404 });
   const { s, lastQ, recent, known } = ctx;
 
+  await assertUnderCap(user.orgId);
   // Both model calls finish before anything is written, so a failure never leaves a half-saved turn.
   const [ex, next] = await Promise.all([
     claude.messages.create({
@@ -62,6 +64,8 @@ export const POST = handle(async (req) => {
       await db`insert into facts (session_id, turn_id, type, task, asset_tag, content, confidence) values (${sessionId}, ${turn.id}, ${f.type}, ${f.task.trim()}, ${f.asset_tag?.trim() || null}, ${f.content}, ${conf})`;
     }
     await db`insert into turns (session_id, speaker, text) values (${sessionId}, 'interviewer', ${question})`;
+    await logUsage(db, "extract", MODELS.extract, ex);
+    await logUsage(db, "interview", MODELS.interview, next);
     return Number(turn.id);
   });
   return Response.json({ question, factsAdded: facts.length, turnId });

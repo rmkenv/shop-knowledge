@@ -31,3 +31,14 @@ button.small { padding:4px 10px; font-size:15px; }
 .evidence audio { display:block; width:100%; margin-top:6px; }
 .notice { max-width:760px; margin:12px auto 0; padding:10px 20px; background:var(--hivis); color:#16212B; font-weight:700; border-radius:6px; }
 .notice a { color:#16212B; }
+.handout h1 { margin-bottom: 4px; } .handout-foot { margin-top: 32px; border-top: 1px solid var(--line); padding-top: 12px; }
+.draftmark { background:#B3261E; color:#fff; font-weight:700; padding:8px 12px; border-radius:4px; }
+@media print {
+  .nav, .notice, .noprint { display:none !important; }
+  :root { --bg:#fff; --ink:#000; --muted:#333; --panel:#fff; --line:#999; }
+  body { background:#fff; color:#000; font-size:12pt; line-height:1.45; }
+  main { max-width:none; padding:0; }
+  .draftmark { background:none; color:#000; border:2px solid #000; }
+  a { color:#000; text-decoration:none; }
+  @page { margin: 18mm; }
+}

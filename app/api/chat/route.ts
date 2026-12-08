@@ -3,6 +3,7 @@ import { claude, MODELS } from "@/lib/claude";
 import { CHAT } from "@/lib/prompts";
 import { handle, isUuid } from "@/lib/api";
 import { requireUser } from "@/lib/auth";
+import { assertUnderCap, logUsage } from "@/lib/usage";
 export const maxDuration = 60;
 
 export const POST = handle(async (req) => {
@@ -19,6 +20,7 @@ export const POST = handle(async (req) => {
   }));
   if (!crew && !turns.length) return Response.json({ error: "Unknown session." }, { status: 404 });
   if (crew && !sops.length) return Response.json({ error: "No approved procedures here yet." }, { status: 404 });
+  await assertUnderCap(user.orgId);
   const doc = (title: string, data: string) => ({ type: "document" as const, title, citations: { enabled: true },
     source: { type: "text" as const, media_type: "text/plain" as const, data } });
   const docs: any[] = [
@@ -31,6 +33,7 @@ export const POST = handle(async (req) => {
   if (clean[0].role !== "user") clean.shift();
   const msgs = clean.map((m: any, i: number) => (i === 0 ? { role: "user", content: [...docs, { type: "text", text: m.content }] } : m));
   const r = await claude.messages.create({ model: MODELS.interview, max_tokens: 1000, system: CHAT, messages: msgs });
+  await withOrg(user.orgId, (db) => logUsage(db, "chat", MODELS.interview, r));
   const text = r.content.map((b) => (b.type === "text" ? b.text : "")).join("");
   const seen = new Set<string>();
   const sources = r.content.flatMap((b: any) => b.citations ?? [])
